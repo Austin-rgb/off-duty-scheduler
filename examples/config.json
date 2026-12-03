@@ -1,0 +1,44 @@
+{
+  "month": 12,
+  "year": 2026,
+  "settings": {
+    "shift_duration_hours": 12,
+    "max_off_days": 4,
+    "prefer_equal_off_days": true,
+    "balance_reliever_workload": true,
+    "minimize_shift_switching": true,
+    "min_staff_per_shift": { "day": 2, "night": 2 },
+    "random_seed": 42,
+    "history_months": 6
+  },
+  "optimization": {
+    "weights": {
+      "off_shortfall": 10000,
+      "off_shortfall_max": 4000,
+      "reliever_off_shortfall": 12000,
+      "reliever_off_shortfall_max": 4000,
+      "reliever_spread": 600,
+      "shift_switch": 60,
+      "pattern": 6,
+      "history": 0.5,
+      "tie_break": 0.001
+    }
+  },
+  "workers": [
+    { "id": 1, "name": "John", "type": "regular", "default_shift": "day", "requested_off_days": 4,
+      "off_pattern": "distributed", "mandatory_off_dates": ["2026-12-05"], "shift_overrides": {} },
+    { "id": 2, "name": "Mary", "type": "regular", "default_shift": "night", "requested_off_days": 4,
+      "off_pattern": "consecutive", "mandatory_off_dates": [], "shift_overrides": {} },
+    { "id": 5, "name": "Alex", "type": "regular", "default_shift": "day", "requested_off_days": 4,
+      "off_pattern": "distributed" },
+    { "id": 6, "name": "Priya", "type": "regular", "default_shift": "night", "requested_off_days": 4,
+      "mandatory_off_dates": ["2026-12-24", "2026-12-25"] },
+    { "id": 7, "name": "Tom", "type": "regular", "default_shift": "day", "requested_off_days": 3,
+      "shift_overrides": { "2026-12-10": "night", "2026-12-11": "night" } },
+    { "id": 8, "name": "Lena", "type": "regular", "default_shift": "night", "requested_off_days": 4,
+      "off_pattern": "consecutive", "unavailable_dates": ["2026-12-14"] },
+    { "id": 3, "name": "David", "type": "reliever", "requested_off_days": 4, "mandatory_off_dates": [] },
+    { "id": 4, "name": "Sarah", "type": "reliever", "requested_off_days": 4, "mandatory_off_dates": [] },
+    { "id": 9, "name": "Omar", "type": "reliever", "requested_off_days": 4, "unavailable_dates": ["2026-12-20"] }
+  ]
+}

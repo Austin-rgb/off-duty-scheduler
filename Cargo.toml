@@ -1,0 +1,36 @@
+[package]
+name = "workforce-scheduler"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.75"
+description = "Constraint-optimised monthly off-duty and reliever rostering"
+
+[lib]
+name = "workforce_scheduler"
+path = "src/lib.rs"
+
+[[bin]]
+name = "workforce-scheduler"
+path = "src/main.rs"
+
+[features]
+default = []
+# Use the HiGHS MIP solver (needs a C++ toolchain + cmake) instead of the pure-Rust microlp.
+highs = ["good_lp/highs"]
+
+[dependencies]
+anyhow = "1"
+thiserror = "1"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive"] }
+csv = "1"
+good_lp = { version = "1.8", default-features = false, features = ["microlp"] }
+rusqlite = { version = "0.31", features = ["bundled"] }
+rust_xlsxwriter = "0.79"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3"
