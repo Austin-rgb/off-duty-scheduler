@@ -7,7 +7,7 @@ use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use tracing_subscriber::EnvFilter;
 
-use workforce_scheduler::config;
+use workforce_scheduler::config::{self, OptimizerKind};
 use workforce_scheduler::diagnostics;
 use workforce_scheduler::exporters::{self, csv_export, excel_export};
 use workforce_scheduler::history::HistoryStore;
@@ -33,6 +33,12 @@ enum ExportFormat {
     Both,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum OptimizerArg {
+    Heuristic,
+    Milp,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Generate a monthly roster from a JSON configuration.
@@ -55,6 +61,9 @@ enum Command {
         /// Also export the roster right away.
         #[arg(long, value_enum)]
         export: Option<ExportFormat>,
+        /// Override settings.optimizer (default heuristic; milp is slow on big rosters).
+        #[arg(long, value_enum)]
+        optimizer: Option<OptimizerArg>,
     },
     /// Independently validate a roster JSON file.
     Validate {
@@ -149,8 +158,13 @@ fn print_report(roster: &Roster) {
 
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
-        Command::Generate { config: config_path, output_dir, db, seed, replace, no_save, export: fmt } => {
-            let cfg = config::load(&config_path)?;
+        Command::Generate { config: config_path, output_dir, db, seed, replace, no_save, export: fmt, optimizer } => {
+            let mut cfg = config::load(&config_path)?;
+            match optimizer {
+                Some(OptimizerArg::Heuristic) => cfg.settings.optimizer = OptimizerKind::Heuristic,
+                Some(OptimizerArg::Milp) => cfg.settings.optimizer = OptimizerKind::Milp,
+                None => {}
+            }
             let mut store = if no_save { None } else { Some(HistoryStore::open(&db)?) };
             if let Some(s) = &store {
                 if !replace && s.schedule_exists(cfg.year, cfg.month)? {

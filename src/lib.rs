@@ -14,6 +14,7 @@ pub mod diagnostics;
 pub mod error;
 pub mod exporters;
 pub mod fairness;
+pub mod heuristic;
 pub mod history;
 pub mod models;
 pub mod optimizer;

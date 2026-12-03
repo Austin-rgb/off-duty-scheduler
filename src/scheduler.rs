@@ -10,12 +10,15 @@
 //! * The solved roster is always re-checked by `validator`; a failure is an
 //!   error, never a silently accepted result.
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::time::Instant;
 
 use tracing::{info, warn};
 
-use crate::config::{self, Config};
+use crate::config::{self, Config, OptimizerKind};
 use crate::constraints::{build_model, Inputs, ModelVars, Problem};
+use crate::heuristic::{self, Plan};
 use crate::diagnostics;
 use crate::error::{Result, SchedulerError};
 use crate::fairness;
@@ -71,8 +74,62 @@ pub fn generate(cfg: &Config, history: &HistoryProfile, seed_override: Option<u6
     }
 
     let seed = seed_override.or(cfg.settings.random_seed);
+    let (plan, info) = match cfg.settings.optimizer {
+        OptimizerKind::Heuristic => run_heuristic(&problem, history, seed)?,
+        OptimizerKind::Milp => run_milp(cfg, &problem, history, seed)?,
+    };
+
+    let mut roster = extract_roster(cfg, &problem, &plan, seed)?;
+    let validation = validator::validate(cfg, &roster);
+    if !validation.valid {
+        return Err(SchedulerError::ValidationFailed(
+            validation.violations.iter().map(|v| v.to_string()).collect(),
+        ));
+    }
+    roster.report = Some(build_report(cfg, &roster, &validation, &info, seed));
+    Ok(Outcome::Scheduled(Box::new(roster)))
+}
+
+/// What the report needs to know about how the plan was produced.
+struct SolveInfo {
+    backend: &'static str,
+    objective: f64,
+    breakdown: BTreeMap<String, f64>,
+    millis: u64,
+    variables: usize,
+    constraints: usize,
+}
+
+fn run_heuristic(
+    problem: &Problem,
+    history: &HistoryProfile,
+    seed: Option<u64>,
+) -> Result<(Plan, SolveInfo)> {
+    let started = Instant::now();
+    let plan = heuristic::plan(problem, history, seed)?;
+    let millis = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+    info!(millis, "heuristic plan built");
+    Ok((
+        plan,
+        SolveInfo {
+            backend: "heuristic",
+            objective: 0.0,
+            breakdown: BTreeMap::new(),
+            millis,
+            variables: 0,
+            constraints: 0,
+        },
+    ))
+}
+
+fn run_milp(
+    cfg: &Config,
+    problem: &Problem,
+    history: &HistoryProfile,
+    seed: Option<u64>,
+) -> Result<(Plan, SolveInfo)> {
     let inputs = Inputs {
-        problem: &problem,
+        problem,
         weights: &cfg.optimization.weights,
         settings: &cfg.settings,
         history,
@@ -90,24 +147,42 @@ pub fn generate(cfg: &Config, history: &HistoryProfile, seed_override: Option<u6
     );
     let solution = optimizer::solve(&built.model)?;
     info!(objective = solution.objective, millis = solution.millis, "solved");
+    let plan = plan_from_milp(&built.vars, &solution);
+    Ok((
+        plan,
+        SolveInfo {
+            backend: optimizer::backend_name(),
+            objective: solution.objective,
+            breakdown: solution.breakdown.clone(),
+            millis: solution.millis,
+            variables: built.model.num_vars(),
+            constraints: built.model.num_constraints(),
+        },
+    ))
+}
 
-    let mut roster = extract_roster(cfg, &problem, &built.vars, &solution, seed)?;
-    let validation = validator::validate(cfg, &roster);
-    if !validation.valid {
-        return Err(SchedulerError::ValidationFailed(
-            validation.violations.iter().map(|v| v.to_string()).collect(),
-        ));
+fn plan_from_milp(v: &ModelVars, sol: &SolveResult) -> Plan {
+    Plan {
+        off: v
+            .off
+            .iter()
+            .map(|row| row.iter().map(|x| sol.is_set(*x)).collect())
+            .collect(),
+        rest: v
+            .rest
+            .iter()
+            .map(|row| row.iter().map(|x| sol.is_set(*x)).collect())
+            .collect(),
+        cover: v
+            .cover
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|pair| Shift::ALL.into_iter().find(|s| sol.is_set(pair[s.index()])))
+                    .collect()
+            })
+            .collect(),
     }
-    roster.report = Some(build_report(
-        cfg,
-        &roster,
-        &validation,
-        &solution,
-        built.model.num_vars(),
-        built.model.num_constraints(),
-        seed,
-    ));
-    Ok(Outcome::Scheduled(Box::new(roster)))
 }
 
 /// Turn solver values into entries.  The model fixes *which shift* each
@@ -117,8 +192,7 @@ pub fn generate(cfg: &Config, history: &HistoryProfile, seed_override: Option<u6
 fn extract_roster(
     cfg: &Config,
     p: &Problem,
-    v: &ModelVars,
-    sol: &SolveResult,
+    plan: &Plan,
     seed: Option<u64>,
 ) -> Result<Roster> {
     let nd = p.dates.len();
@@ -130,14 +204,14 @@ fn extract_roster(
         let mut reliever_status: Vec<Status> = vec![Status::Standby; p.relievers.len()];
         let mut reg_status: Vec<Status> = Vec::with_capacity(p.regulars.len());
         for (wi, r) in p.regulars.iter().enumerate() {
-            reg_status.push(if sol.is_set(v.off[wi][d]) {
+            reg_status.push(if plan.off[wi][d] {
                 Status::Off
             } else {
                 Status::Work { shift: r.shifts[d] }
             });
         }
         for (ri, _) in p.relievers.iter().enumerate() {
-            if sol.is_set(v.rest[ri][d]) {
+            if plan.rest[ri][d] {
                 reliever_status[ri] = Status::Off;
             }
         }
@@ -148,7 +222,7 @@ fn extract_roster(
                 .filter(|wi| p.regulars[*wi].shifts[d] == s && reg_status[*wi] == Status::Off)
                 .collect();
             let coverers: Vec<usize> = (0..p.relievers.len())
-                .filter(|ri| sol.is_set(v.cover[*ri][d][s.index()]))
+                .filter(|ri| plan.cover[*ri][d] == Some(s))
                 .collect();
             if free.len() != coverers.len() {
                 return Err(SchedulerError::Internal(format!(
@@ -199,9 +273,7 @@ fn build_report(
     cfg: &Config,
     roster: &Roster,
     validation: &ValidationReport,
-    sol: &SolveResult,
-    variables: usize,
-    constraints: usize,
+    info: &SolveInfo,
     seed: Option<u64>,
 ) -> ScheduleReport {
     let (workers, relievers) = fairness::summarize(cfg, roster);
@@ -241,6 +313,26 @@ fn build_report(
         Vec::new()
     };
 
+    // The heuristic has no objective of its own: price the result with the
+    // configured weights so reports are comparable with the MILP mode.
+    let (objective_total, objective_breakdown) = if info.backend == "heuristic" {
+        let w = &cfg.optimization.weights;
+        let mut b: BTreeMap<String, f64> = BTreeMap::new();
+        b.insert("off_shortfall".into(), w.off_shortfall * f64::from(fairness_stats.unmet_regular_off_days));
+        b.insert(
+            "reliever_off_shortfall".into(),
+            w.reliever_off_shortfall * f64::from(fairness_stats.unmet_reliever_off_days),
+        );
+        b.insert("reliever_spread".into(), w.reliever_spread * fairness_stats.reliever_load_spread);
+        b.insert(
+            "shift_switching".into(),
+            w.shift_switch * f64::from(fairness_stats.total_reliever_switches),
+        );
+        (b.values().sum(), b)
+    } else {
+        (info.objective, info.breakdown.clone())
+    };
+
     ScheduleReport {
         hard_constraints_satisfied: validation.valid,
         violations: validation.violations.iter().map(|v| v.to_string()).collect(),
@@ -248,13 +340,13 @@ fn build_report(
         infeasible_mandatory: Vec::new(),
         reliever_shortages,
         fairness: fairness_stats,
-        objective_total: sol.objective,
-        objective_breakdown: sol.breakdown.clone(),
+        objective_total,
+        objective_breakdown,
         solver: SolverStats {
-            backend: optimizer::backend_name().to_string(),
-            variables,
-            constraints,
-            solve_millis: sol.millis,
+            backend: info.backend.to_string(),
+            variables: info.variables,
+            constraints: info.constraints,
+            solve_millis: info.millis,
             seed,
         },
     }

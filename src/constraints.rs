@@ -316,7 +316,7 @@ fn add_pattern(m: &mut Model, row: &[VarId], pattern: OffPattern, weight: f64) {
 
 /// splitmix64-style hash mapped to [0, 1): deterministic seeded tie-breaking
 /// without an RNG dependency.
-fn noise(seed: u64, a: u64, b: u64, c: u64) -> f64 {
+pub(crate) fn noise(seed: u64, a: u64, b: u64, c: u64) -> f64 {
     let mut x = seed
         ^ a.wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ b.wrapping_mul(0xBF58_476D_1CE4_E5B9)

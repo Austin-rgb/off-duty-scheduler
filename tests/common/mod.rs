@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use chrono::NaiveDate;
 
-use workforce_scheduler::config::{Config, Optimization, Settings, WorkerConfig};
+use workforce_scheduler::config::{Config, Optimization, OptimizerKind, Settings, WorkerConfig};
 use workforce_scheduler::fairness;
 use workforce_scheduler::history::HistoryProfile;
 use workforce_scheduler::models::{
@@ -21,7 +21,11 @@ pub fn config(year: i32, month: u32, workers: Vec<WorkerConfig>) -> Config {
     Config {
         month,
         year,
-        settings: Settings::default(),
+        // Existing tests exercise the MILP model; heuristic_tests.rs covers the default planner.
+        settings: Settings {
+            optimizer: OptimizerKind::Milp,
+            ..Settings::default()
+        },
         workers,
         optimization: Optimization::default(),
     }

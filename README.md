@@ -6,13 +6,10 @@ SQLite history, CSV/Excel export and a Clap CLI.
 
 ## STATUS - READ FIRST
 
-**This code has never been compiled or run.** It was reviewed statically only (no Rust toolchain
-was used). `cargo fmt`, `cargo clippy`, `cargo test` and an end-to-end run were **not** performed,
-so expect a few compile errors or failing tests (most likely in the `good_lp` and `rust_xlsxwriter`
-calls in `src/optimizer.rs` and `src/exporters/excel_export.rs`). Solver speed is untested: the
-pure-Rust `microlp` branch-and-bound may be slow on larger rosters or with `random_seed` set
-(tie-break noise); if so, build with `--features highs`. No example output is included because
-none was actually produced; `render_text_roster` prints one row per date
+The MILP version of this project compiled on the user's machine (its slow sample-config tests led to
+the heuristic default). The new `src/heuristic.rs`, `tests/heuristic_tests.rs` and the scheduler/CLI
+changes that wire it in were written **without compiling or running them**, so expect small fixes.
+Nothing here has produced an example roster yet; `render_text_roster` prints one row per date
 (`Date | Day | Day shift | Night shift | Off duty <- reliever`).
 
 First steps on your machine:
@@ -22,10 +19,20 @@ cargo fmt && cargo clippy --all-targets && cargo test
 cargo run --release -- generate --config examples/config.json -o output --export both
 ```
 
+## Optimizer modes
+
+The default is a fast **constructive planner** (`src/heuristic.rs`, `settings.optimizer = "heuristic"`):
+pin mandatory dates, place reliever rests where capacity is spare, deal flexible off days in fair
+rounds (previously shorted workers first, patterns and same-shift clustering respected, full dates
+"negotiated" to the next best date, unmet requests reduced and reported), then assign relievers
+greedily by workload with a shift-switch penalty. It does not guarantee optimality, but every roster
+is independently validated. `--optimizer milp` (or `"optimizer": "milp"`) uses the MILP model, which can
+be very slow on large rosters.
+
 ## Usage
 
 ```bash
-workforce-scheduler generate --config config.json [-o output] [--db workforce.db] [--seed N] [--replace] [--no-save] [--export csv|excel|both]
+workforce-scheduler generate --config config.json [--optimizer heuristic|milp] [-o output] [--db workforce.db] [--seed N] [--replace] [--no-save] [--export csv|excel|both]
 workforce-scheduler validate --file output/roster_2026_12.json [--config config.json]
 workforce-scheduler export --month 12 --year 2026 --format excel|csv|both [-o output]
 workforce-scheduler history [--worker 1]

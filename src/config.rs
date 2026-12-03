@@ -40,9 +40,21 @@ impl MinStaff {
     }
 }
 
+/// How the roster is built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OptimizerKind {
+    /// Fast constructive planner (default).
+    #[default]
+    Heuristic,
+    /// Mixed-integer optimisation (slower, can be very slow on large rosters).
+    Milp,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub optimizer: OptimizerKind,
     pub shift_duration_hours: u32,
     /// Hard monthly cap on off days (applies to regular workers and relievers).
     pub max_off_days: u32,
@@ -59,6 +71,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            optimizer: OptimizerKind::default(),
             shift_duration_hours: 12,
             max_off_days: 4,
             prefer_equal_off_days: true,
